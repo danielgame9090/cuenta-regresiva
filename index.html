@@ -163,6 +163,12 @@ label{display:block;font-weight:600;margin-bottom:6px}
 .calnote{font-size:13px;color:var(--mut);margin:8px 0 0;text-align:center}
 #musicBtn.on{background:var(--g2)}
 #bornBox{display:none!important}
+.clock span,.rt span,.now b,.ptxt b{display:inline-block;text-align:center}
+.clock .h,.clock .m,.clock .s,.rt .h,.rt .m,.rt .s{width:2.1ch}
+.clock .ms,.rt .ms{width:3.2ch}
+.now b{width:8.5ch;text-align:left}
+.ptxt b{width:9.5ch;text-align:left}
+.row .rd{min-width:9.5em}
 .big{background:color-mix(in srgb,var(--c,#3a2a6b) 35%,transparent);-webkit-backdrop-filter:blur(18px) saturate(1.4);backdrop-filter:blur(18px) saturate(1.4);border:1px solid #ffffff40;box-shadow:0 18px 50px #0005,inset 0 1px 0 #ffffff40}
 .big .clock,.big .fact{background:#ffffff1a;border:1px solid #ffffff26}
 .row,.panel,.empty,.chip:not(.on),button.ghost,.sheet form{background:color-mix(in srgb,var(--card) 35%,transparent);-webkit-backdrop-filter:blur(14px) saturate(1.3);backdrop-filter:blur(14px) saturate(1.3);border-top:1px solid #ffffff22;border-right:1px solid #ffffff14;border-bottom:1px solid #ffffff10}
@@ -248,7 +254,7 @@ async function loadFechas() {
   const rows = await r.json();
   state.items = rows.filter(x => x && x.nombre && x.fecha).map(x => ({ id: 'f' + x.id, rid: x.id, name: String(x.nombre).slice(0, 80), date: String(x.fecha).slice(0, 16), ...(x.cat ? { cat: String(x.cat) } : {}), ...(x.rep ? { rep: true } : {}) }));
 }
-const allItems = () => state.items;
+const allItems = () => admin ? state.items.concat(pers) : state.items;
 let art = null, editing = null, changing = false, unlocked = false, curCat = 'all', selId = null, showPast = false;
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -405,7 +411,10 @@ try { const t = localStorage.getItem('cuenta-tema'); if (t && THEMES.some(x => x
 buildFx(document.body.dataset.t || 'noche');
 
 /* modo administrador: la clave se revisa en la base de datos */
-let admin = false, PASS = '', creating = false, sugs = [], waitT = null;
+let admin = false, PASS = '', creating = false, sugs = [], waitT = null, pers = [];
+async function loadPers() {
+  try { const v = await rpc('ver_personales', { c: PASS }); if (v.ok) pers = (Array.isArray(v.items) ? v.items : []).filter(x => x && x.nombre && x.fecha).map(x => ({ id: 'p' + x.id, rid: x.id, name: String(x.nombre).slice(0, 80), date: String(x.fecha).slice(0, 16), cat: 'yo', priv: true, ...(x.rep ? { rep: true } : {}) })); } catch (e) {}
+}
 async function askAdmin() {
   try { const st = await rpc('estado_clave'); creating = !st.tiene; } catch (e) { msg('No hay conexión'); return; }
   $('lockTitle').textContent = creating ? '⚙️ Creá la clave de administrador' : '⚙️';
@@ -426,7 +435,7 @@ function badKey(v) {
   else $('lockErr').textContent = 'No se pudo entrar.';
 }
 async function refreshSugs() {
-  try { const v = await rpc('ver_sugerencias', { c: PASS }); if (v.ok) { sugs = Array.isArray(v.items) ? v.items : []; drawSugs(); } else { admin = false; PASS = ''; render(); msg('Volvé a entrar con la clave'); } } catch (e) { msg('No hay conexión'); }
+  try { const v = await rpc('ver_sugerencias', { c: PASS }); if (v.ok) { sugs = Array.isArray(v.items) ? v.items : []; drawSugs(); } else { admin = false; unlocked = false; PASS = ''; pers = []; render(); msg('Volvé a entrar con la clave'); } } catch (e) { msg('No hay conexión'); }
 }
 $('lockForm').addEventListener('submit', async e => {
   e.preventDefault();
@@ -440,12 +449,12 @@ $('lockForm').addEventListener('submit', async e => {
     }
     const v = await rpc('ver_sugerencias', { c: p });
     if (!v.ok) { badKey(v); return; }
-    PASS = p; admin = true; sugs = Array.isArray(v.items) ? v.items : []; $('lock').hidden = true; render(); msg('Modo administrador ⚙️');
+    PASS = p; admin = true; unlocked = true; sugs = Array.isArray(v.items) ? v.items : []; $('lock').hidden = true; await loadPers(); curCat = 'all'; render(); msg('Modo administrador ⚙️ · tus cosas desbloqueadas 🔓');
   } catch (err) { $('lockErr').textContent = 'No hay conexión, probá en un rato.'; }
   finally { if (!waitT || $('lockErr').textContent.indexOf('Bloqueado') < 0) $('lockOk').disabled = false; }
 });
 $('lockCancel').onclick = () => { clearInterval(waitT); $('lock').hidden = true; };
-$('adminBtn').onclick = () => { if (!admin) return askAdmin(); admin = false; PASS = ''; sugs = []; render(); msg('Saliste del modo administrador'); };
+$('adminBtn').onclick = () => { if (!admin) return askAdmin(); admin = false; unlocked = false; PASS = ''; sugs = []; pers = []; selId = null; render(); msg('Saliste del modo administrador 🔒'); };
 
 /* dibujar */
 function render() {
@@ -611,26 +620,26 @@ function pick(r) { selId = r.dataset.id; render(); $('big').scrollIntoView({ beh
 $('list').addEventListener('click', e => { const r = e.target.closest('.row'); if (r) pick(r); });
 $('list').addEventListener('keydown', e => { const r = e.target.closest('.row'); if (r && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); pick(r); } });
 async function adminCall(fn, body, okMsg) {
-  try { const v = await rpc(fn, Object.assign({ c: PASS }, body)); if (!v.ok) { msg(v.error === 'bloqueado' ? 'Bloqueado, esperá un minuto' : 'Volvé a entrar con la clave'); if (v.error !== 'bloqueado') { admin = false; PASS = ''; render(); } return false; } await reload(); if (okMsg) msg(okMsg); return true; }
+  try { const v = await rpc(fn, Object.assign({ c: PASS }, body)); if (!v.ok) { msg(v.error === 'bloqueado' ? 'Bloqueado, esperá un minuto' : 'Volvé a entrar con la clave'); if (v.error !== 'bloqueado') { admin = false; unlocked = false; PASS = ''; pers = []; render(); } return false; } await reload(); if (okMsg) msg(okMsg); return true; }
   catch (e) { msg('No hay conexión, probá en un rato'); return false; }
 }
 $('big').addEventListener('click', async e => {
   if (!admin) return;
   const del = e.target.closest('[data-del]'), ed = e.target.closest('[data-ed]');
   if (del) {
-    if (del.classList.contains('sure')) { const it = allItems().find(i => i.id === del.dataset.del); if (it) { selId = null; await adminCall('borrar_fecha', { fid: it.rid }, 'Fecha borrada'); } }
+    if (del.classList.contains('sure')) { const it = allItems().find(i => i.id === del.dataset.del); if (it) { selId = null; await adminCall(it.priv ? 'borrar_personal' : 'borrar_fecha', { fid: it.rid }, 'Fecha borrada'); } }
     else { del.classList.add('sure'); del.textContent = '?'; msg('Tocá otra vez para borrar'); setTimeout(() => { if (del.isConnected) { del.classList.remove('sure'); del.textContent = '✕'; } }, 3000); }
   }
   if (ed) {
     const it = allItems().find(i => i.id === ed.dataset.ed); if (!it) return;
-    editing = it.id; $('fName').value = it.name; $('fDate').value = it.date; $('fCat').value = it.cat || '';
+    editing = it.id; $('fName').value = it.name; $('fDate').value = it.date; $('fCat').value = it.priv ? 'yo' : (it.cat || '');
     $('fRep').checked = !!it.rep;
     $('formTitle').textContent = 'Editar fecha'; $('saveBtn').textContent = 'Guardar'; $('sheet').hidden = false; $('fName').focus();
   }
 });
 
 /* agregar */
-$('fCat').innerHTML = '<option value="">Que la elija sola</option>' + CATS.filter(c => c.id !== 'yo').map(c => `<option value="${c.id}">${c.e} ${c.n}</option>`).join('');
+$('fCat').innerHTML = '<option value="">Que la elija sola</option>' + CATS.map(c => `<option value="${c.id}">${c.e} ${c.n}</option>`).join('');
 function closeSheet() { editing = null; $('add').reset(); $('sheet').hidden = true; $('formTitle').textContent = 'Agregar fecha'; $('saveBtn').textContent = 'Agregar'; }
 $('fab').onclick = () => { if (!admin) { $('sugForm').reset(); $('sugSheet').hidden = false; $('sWhat').focus(); return; } closeSheet(); $('sheet').hidden = false; $('fName').focus(); };
 $('sugCancel').onclick = () => { $('sugSheet').hidden = true; };
@@ -641,8 +650,9 @@ $('add').addEventListener('submit', async e => {
   if (!name || !date || isNaN(new Date(date))) return;
   const old = editing ? allItems().find(i => i.id === editing) : null;
   $('saveBtn').disabled = true;
-  const ok = await adminCall('agregar_fecha', { n: name, f: date, ca: cat, re: rep }, old ? 'Fecha actualizada' : 'Fecha agregada 🎉');
-  if (ok && old) await adminCall('borrar_fecha', { fid: old.rid });
+  const toPriv = cat === 'yo' || (!cat && catOf({ name }) === 'yo');
+  const ok = toPriv ? await adminCall('agregar_personal', { n: name, f: date, re: rep }, old ? 'Fecha actualizada' : 'Fecha agregada 🔐') : await adminCall('agregar_fecha', { n: name, f: date, ca: cat, re: rep }, old ? 'Fecha actualizada' : 'Fecha agregada 🎉');
+  if (ok && old) await adminCall(old.priv ? 'borrar_personal' : 'borrar_fecha', { fid: old.rid });
   $('saveBtn').disabled = false; if (ok) closeSheet();
 });
 
@@ -676,7 +686,7 @@ $('sugForm').addEventListener('submit', async e => {
 for (const id of ['sheet', 'lock', 'sugSheet', 'themeSheet']) $(id).addEventListener('click', e => { if (e.target === $(id)) $(id).hidden = true; });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') { $('sheet').hidden = true; $('lock').hidden = true; $('sugSheet').hidden = true; $('themeSheet').hidden = true; } });
 
-async function reload() { try { await loadFechas(); } catch (e) { if (!state.items.length) msg('No se pudieron cargar las fechas'); } render(); }
+async function reload() { if (admin) await loadPers(); try { await loadFechas(); } catch (e) { if (!state.items.length) msg('No se pudieron cargar las fechas'); } render(); }
 render(); requestAnimationFrame(loop);
 reload();
 }
