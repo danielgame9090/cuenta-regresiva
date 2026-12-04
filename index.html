@@ -182,7 +182,7 @@ label{display:block;font-weight:600;margin-bottom:6px}
 <main class="wrap">
   <div class="top">
     <h1>¿Cuánto falta?</h1>
-    <div class="acts"><button class="ghost icon" id="adminBtn" aria-label="Modo administrador" title="Administrar">⚙️</button><button class="ghost icon" id="musicBtn" aria-label="Prender música" title="Música">🎵</button><button class="ghost icon" id="themeBtn" aria-label="Cambiar colores" title="Colores">🎨</button></div>
+    <div class="acts"><button class="ghost icon" id="adminBtn" aria-label="Modo administrador" title="Administrar">⚙️</button><button class="ghost icon" id="musicBtn" aria-label="Prender música" title="Música">🎵</button><button class="ghost icon" id="themeBtn" aria-label="Cambiar colores" title="Colores">🎨</button><button class="ghost icon" id="lockBtnTop" aria-label="Ver mis cosas" title="Mis cosas">🔒</button></div>
   </div>
     <section id="sugPanel" class="panel" hidden><h3>💡 Sugerencias <span id="sugCount"></span></h3><div id="sugList"></div></section>
   <div class="now" id="now"></div>
@@ -254,7 +254,7 @@ async function loadFechas() {
   const rows = await r.json();
   state.items = rows.filter(x => x && x.nombre && x.fecha).map(x => ({ id: 'f' + x.id, rid: x.id, name: String(x.nombre).slice(0, 80), date: String(x.fecha).slice(0, 16), ...(x.cat ? { cat: String(x.cat) } : {}), ...(x.rep ? { rep: true } : {}) }));
 }
-const allItems = () => admin ? state.items.concat(pers) : state.items;
+const allItems = () => unlocked ? state.items.concat(pers) : state.items;
 let art = null, editing = null, changing = false, unlocked = false, curCat = 'all', selId = null, showPast = false;
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -411,14 +411,15 @@ try { const t = localStorage.getItem('cuenta-tema'); if (t && THEMES.some(x => x
 buildFx(document.body.dataset.t || 'noche');
 
 /* modo administrador: la clave se revisa en la base de datos */
-let admin = false, PASS = '', creating = false, sugs = [], waitT = null, pers = [];
+let lockMode = 'admin', PASSYO = '', admin = false, PASS = '', creating = false, sugs = [], waitT = null, pers = [];
 async function loadPers() {
-  try { const v = await rpc('ver_personales', { c: PASS }); if (v.ok) pers = (Array.isArray(v.items) ? v.items : []).filter(x => x && x.nombre && x.fecha).map(x => ({ id: 'p' + x.id, rid: x.id, name: String(x.nombre).slice(0, 80), date: String(x.fecha).slice(0, 16), cat: 'yo', priv: true, ...(x.rep ? { rep: true } : {}) })); } catch (e) {}
+  try { const v = await rpc('ver_personales', { c: PASS || PASSYO }); if (v.ok) pers = (Array.isArray(v.items) ? v.items : []).filter(x => x && x.nombre && x.fecha).map(x => ({ id: 'p' + x.id, rid: x.id, name: String(x.nombre).slice(0, 80), date: String(x.fecha).slice(0, 16), cat: 'yo', priv: true, ...(x.rep ? { rep: true } : {}) })); } catch (e) {}
 }
-async function askAdmin() {
-  try { const st = await rpc('estado_clave'); creating = !st.tiene; } catch (e) { msg('No hay conexión'); return; }
-  $('lockTitle').textContent = creating ? '⚙️ Creá la clave de administrador' : '⚙️';
-  $('lockSub').hidden = !creating; $('lockSub').textContent = 'Con esta clave vas a poder ver las sugerencias y agregar o borrar fechas.';
+async function askAdmin(mode = 'admin') {
+  lockMode = mode;
+  try { const st = await rpc('estado_clave'); creating = mode === 'yo' ? !st.tiene_yo : !st.tiene; } catch (e) { msg('No hay conexión'); return; }
+  $('lockTitle').textContent = mode === 'yo' ? (creating ? '🔒 Creá la clave de tus cosas' : '🔒') : (creating ? '⚙️ Creá la clave de administrador' : '⚙️');
+  $('lockSub').hidden = !creating; $('lockSub').textContent = mode === 'yo' ? 'Con esta clave vas a ver tus fechas personales. Tiene que ser distinta de la de administrador.' : 'Con esta clave vas a poder ver las sugerencias y agregar o borrar fechas.';
   $('pw2Box').hidden = !creating; $('pw2').required = creating;
   $('lockOk').textContent = creating ? 'Guardar clave' : 'Entrar';
   $('lockErr').textContent = ''; $('pw').value = ''; $('pw2').value = ''; $('pw').disabled = $('lockOk').disabled = false;
@@ -444,8 +445,13 @@ $('lockForm').addEventListener('submit', async e => {
     if (creating) {
       if (p.length < 4) { $('lockErr').textContent = 'Usá al menos 4 caracteres.'; return; }
       if (p !== $('pw2').value) { $('lockErr').textContent = 'Las claves no coinciden.'; return; }
-      const v = await rpc('crear_clave', { c: p });
+      const v = await rpc(lockMode === 'yo' ? 'crear_clave_yo' : 'crear_clave', { c: p });
       if (!v.ok) { $('lockErr').textContent = v.error === 'ya_existe' ? 'Ya hay una clave creada.' : 'No se pudo crear.'; return; }
+    }
+    if (lockMode === 'yo') {
+      const w = await rpc('ver_personales', { c: p });
+      if (!w.ok) { badKey(w); return; }
+      PASSYO = p; unlocked = true; $('lock').hidden = true; await loadPers(); curCat = 'yo'; selId = null; render(); msg('Tus cosas desbloqueadas 🔓'); return;
     }
     const v = await rpc('ver_sugerencias', { c: p });
     if (!v.ok) { badKey(v); return; }
@@ -454,7 +460,8 @@ $('lockForm').addEventListener('submit', async e => {
   finally { if (!waitT || $('lockErr').textContent.indexOf('Bloqueado') < 0) $('lockOk').disabled = false; }
 });
 $('lockCancel').onclick = () => { clearInterval(waitT); $('lock').hidden = true; };
-$('adminBtn').onclick = () => { if (!admin) return askAdmin(); admin = false; unlocked = false; PASS = ''; sugs = []; pers = []; selId = null; render(); msg('Saliste del modo administrador 🔒'); };
+$('adminBtn').onclick = () => { if (!admin) return askAdmin('admin'); admin = false; PASS = ''; sugs = []; if (!PASSYO) { unlocked = false; pers = []; } selId = null; render(); msg('Saliste del modo administrador'); };
+$('lockBtnTop').onclick = () => { if (!unlocked) return askAdmin('yo'); unlocked = false; PASSYO = ''; pers = []; if (curCat === 'yo') curCat = 'all'; selId = null; render(); msg('Tus cosas bloqueadas 🔒'); };
 
 /* dibujar */
 function render() {
@@ -463,6 +470,7 @@ function render() {
   if (curCat !== 'all' && (!used.some(c => c.id === curCat) || (curCat === 'yo' && !unlocked))) curCat = 'all';
   $('adminBtn').classList.toggle('on', admin); $('adminBtn').style.background = admin ? 'var(--g2)' : '';
   $('fab').textContent = admin ? '＋ Agregar fecha' : '💡 Sugerir fecha';
+  $('lockBtnTop').textContent = unlocked ? '🔓' : '🔒'; $('lockBtnTop').setAttribute('aria-label', unlocked ? 'Bloquear mis cosas' : 'Ver mis cosas');
   $('sugPanel').hidden = !admin; drawSugs();
   $('chips').innerHTML = [{ id: 'all', n: 'Todas', e: '✨' }, ...used].filter(c => c.id !== 'yo' || unlocked)
     .map(c => `<button class="chip${curCat === c.id ? ' on' : ''}" data-cat="${c.id}">${c.e} ${esc(c.n)}</button>`).join('');
@@ -686,7 +694,7 @@ $('sugForm').addEventListener('submit', async e => {
 for (const id of ['sheet', 'lock', 'sugSheet', 'themeSheet']) $(id).addEventListener('click', e => { if (e.target === $(id)) $(id).hidden = true; });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') { $('sheet').hidden = true; $('lock').hidden = true; $('sugSheet').hidden = true; $('themeSheet').hidden = true; } });
 
-async function reload() { if (admin) await loadPers(); try { await loadFechas(); } catch (e) { if (!state.items.length) msg('No se pudieron cargar las fechas'); } render(); }
+async function reload() { if (unlocked) await loadPers(); try { await loadFechas(); } catch (e) { if (!state.items.length) msg('No se pudieron cargar las fechas'); } render(); }
 render(); requestAnimationFrame(loop);
 reload();
 }
